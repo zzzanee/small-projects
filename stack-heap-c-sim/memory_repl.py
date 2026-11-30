@@ -1,12 +1,12 @@
 """
 File: memory_repl.py
 Description:
-    A small C-like memory REPL. See README.md for uses
+    A small C-like memory REPL.
 
 Student Name: Zane Scott
 Course Name: CS 313E
 Date Created: 11/8/2026
-Date Last Modified: 11/12/2026   
+Date Last Modified: 11/30/2026   
 """
 
 import re
@@ -102,7 +102,7 @@ class MemoryMachine:
 
     def value(self, text):
         '''
-        Parse and evaluate an expression. Handles local variables, NULL, 
+        Build a tuple-based expression tree, then evaluate it. Handles locals, NULL,
         arithmetic, parentheses, pointer dereferences, and array indexing using
         the regular operator precedence (for what is implemented).
         
@@ -128,41 +128,36 @@ class MemoryMachine:
 
         def unary():
             '''
-            Read a value with any leading unary operators or array indexing.
-            Resolve variable names in the current frame and read dereferenced
-            pointers as four-byte integers.
+            Build a node with any leading unary operators or array indexing.
             
             Returns
             -------
-            int, Pointer, or None : value of the parsed operand
+            tuple : expression tree for the parsed operand
             '''
             token = take()
             if token in ('+', '-', '*'):
-                result = unary()
-                if token == '*':
-                    return self.read_integer(result)
-                return +result if token == '+' else -result
+                return ('unary', token, unary())
             if token == '(':
                 result = expression()
                 take(')')
             elif token.isdigit():
-                result = int(token)
+                result = ('literal', int(token))
             elif token == 'NULL':
-                result = None
+                result = ('literal', None)
             elif re.fullmatch(r'[A-Za-z_]\w*', token):
-                result = self.stack.curr_frame().get_local(token)
+                result = ('variable', token)
             else:
                 raise SyntaxError(f'Unexpected token: {token}')
             while tokens[position] == '[':
                 take('[')
                 index = expression()
                 take(']')
-                result = self.read_integer(self.pointer(result).offset(index * 4))
+                result = ('index', result, index)
             return result
 
         def expression(minimum=0):
             '''
-            Combine operands while respecting operator precedence.
+            Combine operand nodes while respecting operator precedence.
             
             Parameters
             ----------
@@ -170,18 +165,35 @@ class MemoryMachine:
                 lowest operator precedence to consume in this call
             Returns
             -------
-            int, Pointer, or None : value of the parsed expression
+            tuple : expression tree for the parsed expression
             '''
             left = unary()
             while precedence.get(tokens[position], -1) >= minimum:
                 op = take()
                 right = expression(precedence[op] + 1)
-                left = self.binary(op, left, right)
+                left = ('binary', op, left, right)
             return left
 
-        result = expression()
+        def evaluate(node):
+            # Nodes store a kind followed by a value, operator, or child nodes.
+            kind = node[0]
+            if kind == 'literal':
+                return node[1]
+            if kind == 'variable':
+                return self.stack.curr_frame().get_local(node[1])
+            if kind == 'unary':
+                result = evaluate(node[2])
+                if node[1] == '*':
+                    return self.read_integer(result)
+                return +result if node[1] == '+' else -result
+            if kind == 'index':
+                base, index = evaluate(node[1]), evaluate(node[2])
+                return self.read_integer(self.pointer(base).offset(index * 4))
+            return self.binary(node[1], evaluate(node[2]), evaluate(node[3]))
+
+        tree = expression()
         take('<end>')
-        return result
+        return evaluate(tree)
 
     def execute(self, command):
         '''
