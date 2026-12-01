@@ -213,25 +213,41 @@ class MemoryMachine:
         if not command or command == 'show':
             return
         if command.startswith('enter '):
-            self.stack.push_frame(StackFrame(command[6:].strip()))
+            name = command[6:].strip()
+            if not re.fullmatch(r'[A-Za-z_]\w*', name):
+                raise SyntaxError('Expected a function name after enter')
+            self.stack.push_frame(StackFrame(name))
         elif command == 'leave':
             self.stack.pop_frame()
-        elif command.startswith('free('):
-            pointer = self.value(command[5:-1])
+        elif re.match(r'free\s*\(', command):
+            call = re.fullmatch(r'free\s*\((.*)\)', command)
+            if call is None:
+                raise SyntaxError('Expected free(pointer)')
+            pointer = self.value(call.group(1))
             if pointer is not None:  # Like C, free(NULL) is a no-op.
-                self.allocator.free(pointer)
+                self.allocator.free(self.pointer(pointer))
         elif '=' in command:
             target, expression = command.split('=', 1)
             target = target.strip()
             # Declarations and assignments both store a local value.
-            if target.startswith(('int ', 'ptr ')):
-                target = target.split()[1]
+            declaration = target.startswith(('int ', 'ptr '))
+            if declaration:
+                target = target.split(maxsplit=1)[1].strip()
+            indirect = not declaration and (target.startswith('*') or '[' in target)
+            if not indirect and not re.fullmatch(r'[A-Za-z_]\w*', target):
+                raise SyntaxError('Expected a valid variable name')
+            if target == 'NULL':
+                raise SyntaxError('Cannot assign to NULL')
+            if indirect and not target.startswith('*') and not target.endswith(']'):
+                raise SyntaxError('Expected an array target ending in ]')
             # Resolve the destination before doing anything that allocates.
             frame = self.stack.curr_frame()
             expression = expression.strip()
-            if target.startswith('*') or '[' in target:
+            if indirect:
                 pointer = self.destination(target)
                 value = self.value(expression)
+                if not isinstance(value, int):
+                    raise TypeError('Heap writes require an int')
                 self.heap.write(pointer.address, value.to_bytes(4, 'little', signed=True))
             else:
                 allocation = re.fullmatch(r'(malloc|calloc)\s*\((.*)\)', expression)
@@ -299,14 +315,23 @@ def main():
     result = None
     while True:
         if sys.stdin.isatty() and sys.stdout.isatty():
-            print('\033[2J\033[H', end='')
+            print('\033[2J\033[H', end='')  # clears screen and moves cursor to top left
         print(machine.render())
         if result is not None:
             print(result)
-        command = input('memory> ')
+        try:
+            command = input('memory> ')
+        except EOFError:
+            break
         if command.strip() in ('quit', 'exit'):
             break
-        result = machine.execute(command)
+        try:
+            result = machine.execute(command)
+        except KeyError as error:
+            result = f'Error: Undefined variable {error.args[0]!r}'
+        except (SyntaxError, TypeError, ValueError, ArithmeticError,
+                IndexError, MemoryError) as error:
+            result = f'Error: {error}'
 
 
 if __name__ == '__main__':
