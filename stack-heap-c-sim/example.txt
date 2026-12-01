@@ -35,6 +35,24 @@ print zeroed[1]
 show
 free(zeroed)
 zeroed = NULL
+ptr first = malloc(8)
+ptr middle = malloc(16)
+ptr last = malloc(8)
+show
+free(middle)
+middle = NULL
+show
+ptr reused = malloc(8)
+show
+free(reused)
+reused = NULL
+show
+free(first)
+first = NULL
+show
+free(last)
+last = NULL
+show
 free(NULL)
 print NULL
 show
